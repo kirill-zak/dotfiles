@@ -13,6 +13,7 @@ PKG_LIST=(
     git
     # utility
     bat
+    btop
     keepassxc
     jq
     tmux
