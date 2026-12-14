@@ -1,0 +1,16 @@
+# Local working notes (superpowers specs and plans) — not published
+docs/superpowers/
+.superpowers/
+
+# macOS
+.DS_Store
+
+# Editor and scratch files
+*.bak
+*.local
+**/*.swp
+**/*.swo
+
+# Local secrets
+.env
+.env.*
