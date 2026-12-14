@@ -5,6 +5,14 @@
 # This file is sourced, never executed: `set -euo pipefail` belongs to each
 # entrypoint so that library code stays testable in isolation.
 
+BLOCK_START='# >>> dotfiles >>>'
+BLOCK_END='# <<< dotfiles <<<'
+
+# Mode of a path as an octal string, portable across BSD and GNU stat.
+_mode_of() {
+  stat -f '%Lp' "$1" 2>/dev/null || stat -c '%a' "$1"
+}
+
 log() {
   printf '%s\n' "$*"
 }
@@ -75,4 +83,96 @@ install_file() {
   chmod "$mode" "$tmp" || die "cannot chmod $tmp"
   mv "$tmp" "$dst" || die "cannot move $tmp to $dst"
   log "installed: $dst"
+}
+
+# Replace or append the managed block in file. Idempotent: an identical block
+# is left untouched and produces no backup.
+ensure_block() {
+  local file="$1" content="$2" tmp dir current
+  dir="$(dirname "$file")"
+  if [ -L "$file" ]; then
+    die "refusing to write through symlink: $file"
+  fi
+  if [ -f "$file" ]; then
+    current="$(awk -v s="$BLOCK_START" -v e="$BLOCK_END" '
+      $0 == s { inb = 1; next }
+      $0 == e { inb = 0; next }
+      inb { print }
+    ' "$file")"
+    if [ "$current" = "$content" ]; then
+      log "unchanged: $file"
+      return 0
+    fi
+  fi
+  if [ "${DRY_RUN:-false}" = "true" ]; then
+    log "[dry-run] update block in $file"
+    return 0
+  fi
+  if [ -f "$file" ]; then
+    backup "$file"
+  else
+    mkdir -p "$dir" || die "cannot create directory: $dir"
+    : > "$file" || die "cannot create file: $file"
+  fi
+  tmp="$(mktemp "$dir/.dotfiles.XXXXXX")" || die "cannot create temp file in $dir"
+  awk -v s="$BLOCK_START" -v e="$BLOCK_END" '
+    $0 == s { inb = 1; next }
+    $0 == e { inb = 0; next }
+    !inb { print }
+  ' "$file" > "$tmp" || die "cannot rewrite $file"
+  printf '\n%s\n%s\n%s\n' "$BLOCK_START" "$content" "$BLOCK_END" >> "$tmp"
+  chmod "$(_mode_of "$file")" "$tmp" || die "cannot chmod $tmp"
+  mv "$tmp" "$file" || die "cannot move $tmp to $file"
+  log "updated block in $file"
+}
+
+# Remove only the legacy lines this repo used to append to ~/.zshrc: the
+# ZSH_ENV_PATH assignment, the two source lines, and literal "\n" artifacts.
+# Lookalike user lines are kept. A no-op run takes no backup and rewrites
+# nothing, so setup stays idempotent.
+remove_legacy() {
+  local file="$1" tmp cnt removed look
+  if [ -L "$file" ]; then
+    die "refusing to write through symlink: $file"
+  fi
+  if [ ! -f "$file" ]; then
+    log "unchanged: $file"
+    return 0
+  fi
+  cnt="$(mktemp)" || die "cannot create temp file"
+  tmp="$(mktemp "$(dirname "$file")/.dotfiles.XXXXXX")" || die "cannot create temp file"
+  awk -v s="$BLOCK_START" -v e="$BLOCK_END" -v cnt="$cnt" '
+    $0 == s { inb = 1; print; next }
+    $0 == e { inb = 0; print; next }
+    inb { print; next }
+    {
+      line = $0
+      if (line == "\\n") { removed++; next }
+      if (line ~ /\\n$/) { sub(/\\n$/, "", line) }
+      if (line ~ /^[[:space:]]*ZSH_ENV_PATH=/) { removed++; next }
+      if (line ~ /^[[:space:]]*source[[:space:]]+"?\$\{?ZSH_ENV_PATH\}?\/(aliases|go)"?[[:space:]]*$/) { removed++; next }
+      if (line ~ /ZSH_ENV_PATH/) { look++ }
+      print line
+    }
+    END { printf "%d %d\n", removed, look > cnt }
+  ' "$file" > "$tmp" || die "cannot rewrite $file"
+  read -r removed look < "$cnt" || removed=0
+  rm -f "$cnt"
+  if [ "${removed:-0}" -eq 0 ]; then
+    rm -f "$tmp"
+    log "unchanged: $file"
+    return 0
+  fi
+  if [ "${DRY_RUN:-false}" = "true" ]; then
+    rm -f "$tmp"
+    log "[dry-run] remove $removed legacy line(s) from $file"
+    return 0
+  fi
+  backup "$file"
+  chmod "$(_mode_of "$file")" "$tmp" || die "cannot chmod $tmp"
+  mv "$tmp" "$file" || die "cannot move $tmp to $file"
+  log "removed $removed legacy line(s) from $file"
+  if [ "${look:-0}" -gt 0 ]; then
+    warn "left $look lookalike line(s) in $file"
+  fi
 }

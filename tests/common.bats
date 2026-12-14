@@ -9,6 +9,7 @@ setup() {
   BACKUP_DIR="$WORK/backups"
   SRC="$BATS_TEST_DIRNAME/fixtures/src"; mkdir -p "$(dirname "$SRC")"
   printf 'one\n' > "$SRC"
+  RC="$WORK/zshrc"; printf 'autoload -U compinit; compinit\n' > "$RC"
   mode() { stat -f '%Lp' "$1" 2>/dev/null || stat -c '%a' "$1"; }
 }
 
@@ -100,4 +101,61 @@ setup() {
   printf 'a\n' > "$WORK/f"
   backup "$WORK/f"; printf 'b\n' > "$WORK/f"; backup "$WORK/f"
   [ "$(cat "$BACKUP_DIR${WORK}/f")" = "a" ]
+}
+
+@test "ensure_block appends block once" {
+  ensure_block "$RC" 'export A=1'
+  ensure_block "$RC" 'export A=1'
+  [ "$(grep -c '>>> dotfiles >>>' "$RC")" = "1" ]
+  [ "$(grep -c 'export A=1' "$RC")" = "1" ]
+}
+
+@test "ensure_block replaces changed content" {
+  ensure_block "$RC" 'export A=1'
+  ensure_block "$RC" 'export A=2'
+  [ "$(grep -c 'export A=' "$RC")" = "1" ]
+  grep -q 'export A=2' "$RC"
+}
+
+@test "ensure_block keeps user lines" {
+  ensure_block "$RC" 'export A=1'
+  grep -q 'autoload -U compinit' "$RC"
+}
+
+@test "ensure_block refuses symlink" {
+  ln -s "$WORK/real" "$WORK/link"
+  run ensure_block "$WORK/link" 'x'
+  [ "$status" -eq 1 ]
+}
+
+@test "remove_legacy removes the three exact forms" {
+  printf 'ZSH_ENV_PATH="${HOME}/.config/zsh_env"\nsource "${ZSH_ENV_PATH}/aliases"\nsource "${ZSH_ENV_PATH}/go"\nkeep me\n' > "$RC"
+  remove_legacy "$RC"
+  [ "$(cat "$RC")" = "keep me" ]
+}
+
+@test "remove_legacy strips literal backslash-n artifacts" {
+  printf 'ZSH_ENV_PATH="/x"\\n\n\\n\nkeep\n' > "$RC"
+  remove_legacy "$RC"
+  [ "$(cat "$RC")" = "keep" ]
+}
+
+@test "remove_legacy keeps lookalike user lines" {
+  printf 'source ~/my/aliases\nsource "$ZSH_ENV_PATH/aliases.backup"\nexport ZSH_ENV_PATH_EXTRA=1\n' > "$RC"
+  remove_legacy "$RC"
+  [ "$(wc -l < "$RC" | tr -d ' ')" = "3" ]
+}
+
+@test "remove_legacy does not touch lines inside markers" {
+  printf '# >>> dotfiles >>>\nsource "${ZSH_ENV_PATH}/aliases"\n# <<< dotfiles <<<\nkeep\n' > "$RC"
+  remove_legacy "$RC"
+  [ "$(grep -c 'aliases' "$RC")" = "1" ]
+  grep -q 'keep' "$RC"
+}
+
+@test "remove_legacy is a no-op when nothing matches" {
+  printf 'export MINE=1\n' > "$RC"
+  run remove_legacy "$RC"
+  [[ "$output" == *"unchanged"* ]]
+  [ ! -d "$BACKUP_DIR" ]
 }
