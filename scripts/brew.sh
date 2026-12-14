@@ -1,51 +1,41 @@
-#!/bin/sh
+#!/usr/bin/env bash
+#
+# Install Homebrew packages from the Brewfile.
 
-echo "Start to install brew packages"
+set -euo pipefail
 
-PKG_LIST=(
-    # media
-    ffmpeg
-    flac
-    x264
-    x265
-    yt-dlp
-    # tools
-    git
-    # utility
-    bat
-    btop
-    keepassxc
-    jq
-    tmux
-    tree
-)
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=../lib/common.sh
+source "${SCRIPT_DIR}/../lib/common.sh"
 
-PKG_CASK_LIST=(
-    # media
-    eqmac
-    vlc
-    # dev tools
-    vscodium
-    # utility
-    ghostty
-)
+: "${DOTFILES_ROOT:?DOTFILES_ROOT is not set}"
+BACKUP_DIR="${BACKUP_DIR:-$HOME/.local/state/dotfiles/backups/$(date -u +%Y%m%dT%H%M%SZ)}"
 
-if test ! $(which brew); then
-    echo "Installing homebrew"
-    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+BREWFILE="${DOTFILES_ROOT}/Brewfile"
 
-    echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> ~/.zprofile
-    eval "$(/opt/homebrew/bin/brew shellenv)"
+need_cmd brew || die "brew not installed: see AGENTS.md for the manual install"
+
+changed=false
+
+if brew bundle check --file "$BREWFILE" >/dev/null 2>&1; then
+  log "brew bundle: all packages present"
+else
+  run_cmd brew bundle install --file "$BREWFILE"
+  changed=true
 fi
 
-brew update
+# Make brew available to login shells through a managed block, never a raw
+# append: re-running setup must not stack duplicates in ~/.zprofile.
+brew_prefix="$(brew --prefix)"
+shellenv_block="$(printf 'eval "$(%s/bin/brew shellenv)"' "$brew_prefix")"
+out="$(ensure_block "${HOME}/.zprofile" "$shellenv_block")"
+printf '%s\n' "$out"
+case "$out" in
+  *"updated block"*) changed=true ;;
+esac
 
-for PKG in "${PKG_LIST[@]}"; do
-    brew install "${PKG}"
-done
-
-for PKG_CASK in "${PKG_CASK_LIST[@]}"; do
-    brew install --cask "${PKG_CASK}"
-done
-
-echo "Brew packages installed successfully"
+if [ "$changed" = true ]; then
+  log "brew: changed"
+else
+  log "brew: unchanged"
+fi
