@@ -67,3 +67,12 @@ teardown() { rm -rf "$WORK"; }
   [[ "$output" == *"+++"* ]]
   ! grep -q '>>> dotfiles >>>' "$HOME/.zshrc"
 }
+
+@test "zsh refuses a symlink target that escapes HOME via dot-dot" {
+  printf 'x\n' > "$WORK/outside"
+  ln -s "../outside" "$HOME/.zshrc"
+  run bash "$DOTFILES_ROOT/scripts/zsh.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"outside HOME"* ]]
+  [ "$(cat "$WORK/outside")" = "x" ]
+}

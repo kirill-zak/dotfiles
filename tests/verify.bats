@@ -8,6 +8,8 @@ setup() {
   git -C "$REPO" init -q
   git -C "$REPO" config user.email t@t
   git -C "$REPO" config user.name t
+  git -C "$REPO" config commit.gpgsign false
+  git -C "$REPO" config tag.gpgsign false
   echo x > "$REPO/f"
   git -C "$REPO" add f
   git -C "$REPO" commit -qm init
@@ -44,5 +46,16 @@ teardown() { rm -rf "$WORK"; }
 
 @test "verify rejects missing tag" {
   run verify_tag_signature "$REPO" v999 "$FPR"
+  [ "$status" -ne 0 ]
+}
+
+@test "verify ignores a fingerprint used as the principal" {
+  OTHER="$WORK/other"
+  ssh-keygen -q -t ed25519 -N '' -f "$OTHER"
+  printf '%s %s\n' "$FPR" "$(cat "$OTHER.pub")" > "$WORK/allowed_signers"
+  git -C "$REPO" config gpg.format ssh
+  git -C "$REPO" config user.signingkey "$OTHER"
+  git -C "$REPO" tag -s v4 -m v4
+  run verify_tag_signature "$REPO" v4 "$FPR"
   [ "$status" -ne 0 ]
 }

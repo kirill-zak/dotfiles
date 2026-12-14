@@ -45,8 +45,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: bats for the bash 3.2 container
+        run: git clone --depth 1 --branch v1.14.0 https://github.com/bats-core/bats-core "$RUNNER_TEMP/bats-core"
       - name: bash 3.2 compatibility
-        run: docker run --rm -v "$PWD:/w" -w /w bash:3.2 bash -c './tests/run-in-bash32.sh'
+        run: |
+          docker run --rm \
+            -v "$PWD:/w" \
+            -v "$RUNNER_TEMP/bats-core:/bats:ro" \
+            -w /w bash:3.2 \
+            sh -c 'apk add --no-cache git openssh-client >/dev/null && /bats/bin/bats tests/'
 
   pins:
     runs-on: ubuntu-latest

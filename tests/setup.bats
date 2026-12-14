@@ -50,3 +50,10 @@ teardown() { rm -rf "$WORK"; }
   [ "$status" -eq 1 ]
   [ ! -e "$HOME/.zshrc" ]
 }
+
+@test "setup dry-run reports planned steps" {
+  out="$(bash "$DOTFILES_ROOT/scripts/setup.sh" --dry-run --yes --no-chsh --skip-brew)"
+  [[ "$out" == *"config: planned"* ]]
+  [[ "$out" == *"zsh: planned"* ]]
+  [[ "$out" == *"ssh: planned"* ]]
+}

@@ -13,16 +13,30 @@ git clone --branch v1.0.0 --depth 1 git@github.com:kirill-zak/dotfiles.git
 bash dotfiles/tools/install.sh
 ```
 
-`tools/install.sh` проверяет SSH-подпись тега `v1.0.0`, переключает клон на
-этот тег и запускает `scripts/setup.sh`. Обновление — та же команда
-`bash dotfiles/tools/install.sh` из существующего клона: скрипт забирает теги,
-проверяет подпись и ставит версию, зашитую в константу `DOTFILES_REF`.
+`tools/install.sh` проверяет SSH-подпись тега `v1.0.0` по
+`config/ssh/allowed_signers` из самого клона — глобальный git config для этого
+не нужен — переключает клон на этот тег и запускает `scripts/setup.sh`.
+Обновление — та же команда `bash dotfiles/tools/install.sh` из существующего
+клона: скрипт забирает теги, проверяет подпись и ставит версию, зашитую в
+константу `DOTFILES_REF`.
 
 Разовая установка другой версии:
 
 ```bash
 bash dotfiles/tools/install.sh --ref v1.1.0
 ```
+
+Флаги `tools/install.sh`:
+
+| Флаг | Что делает |
+| --- | --- |
+| `--ref <tag>` | проверить и поставить указанный тег вместо `DOTFILES_REF` |
+| `--allow-unverified` | пропустить проверку подписи; только локальная отладка |
+| `--remove-legacy-clone` | удалить старый клон `~/Projects/.../dotfiles` (спросит подтверждение) |
+| `--dry-run` | проверить и показать план, не переключая клон; шаги setup тоже dry-run |
+| `--yes` | не спрашивать подтверждения при удалении легаси-клона |
+| `--skip-brew` | не трогать пакеты Homebrew |
+| `--no-chsh` | не менять логин-шелл |
 
 ## Проверка отпечатка ключа
 
@@ -57,12 +71,14 @@ ssh-keygen -t ed25519 -C "dotfiles signing" -f ~/.ssh/id_ed25519_dotfiles_signin
 
 ## Подпись коммитов и тегов
 
+Нужна владельцу репозитория для выпуска подписанных тегов и проверки истории:
+
 ```bash
 git config --global gpg.format ssh
 git config --global user.signingkey ~/.ssh/id_ed25519_dotfiles_signing
 git config --global commit.gpgsign true
 git config --global tag.gpgsign true
-git config --global gpg.ssh.allowedSignersFile ~/Projects/github.com/kirill-zak/dotfiles/config/ssh/allowed_signers
+git config --global gpg.ssh.allowedSignersFile ~/dotfiles/config/ssh/allowed_signers
 ```
 
 Проверка: `git config --global --get gpg.format` печатает `ssh`.

@@ -6,7 +6,7 @@ setup() {
   export HOME="$WORK/home"; mkdir -p "$HOME/.ssh"
   export DOTFILES_ROOT="$BATS_TEST_DIRNAME/.."
   export DRY_RUN=false BACKUP_DIR="$WORK/backups"
-  mode() { stat -f '%Lp' "$1" 2>/dev/null || stat -c '%a' "$1"; }
+  mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
 }
 
 teardown() { rm -rf "$WORK"; }

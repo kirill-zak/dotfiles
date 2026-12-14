@@ -9,8 +9,67 @@ BLOCK_START='# >>> dotfiles >>>'
 BLOCK_END='# <<< dotfiles <<<'
 
 # Mode of a path as an octal string, portable across BSD and GNU stat.
+# GNU is probed first: `stat -f` on GNU means "filesystem" and prints a block
+# dump to stdout, which would corrupt the result.
 _mode_of() {
-  stat -f '%Lp' "$1" 2>/dev/null || stat -c '%a' "$1"
+  local out
+  out="$(stat -c '%a' "$1" 2>/dev/null)" || out=""
+  if [ -z "$out" ]; then
+    out="$(stat -f '%Lp' "$1" 2>/dev/null)" || out=""
+  fi
+  case "$out" in
+    ''|*[!0-7]*) return 1 ;;
+  esac
+  printf '%s\n' "$out"
+}
+
+# Absolute path with every `..` and symlinked directory resolved. The final
+# component is not resolved, so callers can still detect a symlink target.
+_physical_path() {
+  local p="$1" dir base
+  if [ -d "$p" ]; then
+    (cd -P "$p" && pwd -P)
+    return
+  fi
+  dir="$(cd -P "$(dirname "$p")" 2>/dev/null && pwd -P)" || return 1
+  base="$(basename "$p")"
+  case "$dir" in
+    /) printf '/%s\n' "$base" ;;
+    *) printf '%s/%s\n' "$dir" "$base" ;;
+  esac
+}
+
+# Lexically remove `.` and `..` components. Symlinks are not resolved, so the
+# caller's absolute prefix is preserved; the result can never climb upwards.
+_clean_path() {
+  local p="$1"
+  case "$p" in
+    /*) ;;
+    *) p="${PWD}/${p}" ;;
+  esac
+  awk -v p="$p" 'BEGIN {
+    n = split(p, part, "/")
+    out = ""
+    for (i = 1; i <= n; i++) {
+      if (part[i] == "" || part[i] == ".") continue
+      if (part[i] == "..") { sub(/\/[^\/]*$/, "", out); continue }
+      out = out "/" part[i]
+    }
+    if (out == "") out = "/"
+    print out
+  }'
+}
+
+# A marker block must be balanced; a lone start marker would make the next
+# rewrite drop everything after it.
+_block_check() {
+  local file="$1" starts ends
+  [ -f "$file" ] || return 0
+  starts="$(grep -Fxc "$BLOCK_START" "$file" || true)"
+  ends="$(grep -Fxc "$BLOCK_END" "$file" || true)"
+  if [ "$starts" != "$ends" ]; then
+    die "unterminated dotfiles block in $file"
+  fi
 }
 
 log() {
@@ -42,7 +101,7 @@ run_cmd() {
 # Copy a path into $BACKUP_DIR, mirroring its absolute location, at most once
 # per run. A failed backup is fatal: overwriting without a copy is worse.
 backup() {
-  local path="$1" dest
+  local path="$1" dest clean
   case " ${BACKED_UP:-} " in
     *" $path "*) return 0 ;;
   esac
@@ -51,7 +110,10 @@ backup() {
     BACKED_UP="${BACKED_UP:-} $path"
     return 0
   fi
-  dest="$BACKUP_DIR/${path#/}"
+  # Mirror the cleaned location: a path containing `..` must not be able to
+  # climb out of $BACKUP_DIR.
+  clean="$(_clean_path "$path")" || die "cannot clean path: $path"
+  dest="$BACKUP_DIR/${clean#/}"
   mkdir -p "$(dirname "$dest")" || die "cannot create backup directory: $(dirname "$dest")"
   cp -pR "$path" "$dest" || die "cannot back up: $path"
   BACKED_UP="${BACKED_UP:-} $path"
@@ -67,7 +129,16 @@ install_file() {
     die "refusing to write through symlink: $dst"
   fi
   if [ -f "$dst" ] && cmp -s "$src" "$dst"; then
-    log "unchanged: $dst"
+    if [ "$(_mode_of "$dst")" = "$mode" ]; then
+      log "unchanged: $dst"
+      return 0
+    fi
+    if [ "${DRY_RUN:-false}" = "true" ]; then
+      log "[dry-run] chmod $mode $dst"
+      return 0
+    fi
+    chmod "$mode" "$dst" || die "cannot chmod $dst"
+    log "installed: $dst"
     return 0
   fi
   if [ "${DRY_RUN:-false}" = "true" ]; then
@@ -88,12 +159,17 @@ install_file() {
 # Write file without its managed block, then append the block.
 _block_render() {
   local file="$1" out="$2" content="$3"
-  awk -v s="$BLOCK_START" -v e="$BLOCK_END" '
-    $0 == s { inb = 1; next }
-    $0 == e { inb = 0; next }
-    !inb { print }
-  ' "$file" > "$out" 2>/dev/null || true
-  printf '\n%s\n%s\n%s\n' "$BLOCK_START" "$content" "$BLOCK_END" >> "$out"
+  if [ -f "$file" ]; then
+    awk -v s="$BLOCK_START" -v e="$BLOCK_END" '
+      $0 == s { inb = 1; next }
+      $0 == e { inb = 0; next }
+      !inb { print }
+    ' "$file" > "$out" || die "cannot rewrite $file"
+  else
+    : > "$out" || die "cannot create $out"
+  fi
+  printf '\n%s\n%s\n%s\n' "$BLOCK_START" "$content" "$BLOCK_END" >> "$out" \
+    || die "cannot write $out"
 }
 
 # Replace or append the managed block in file. Idempotent: an identical block
@@ -104,6 +180,7 @@ ensure_block() {
   if [ -L "$file" ]; then
     die "refusing to write through symlink: $file"
   fi
+  _block_check "$file"
   if [ -f "$file" ]; then
     current="$(awk -v s="$BLOCK_START" -v e="$BLOCK_END" '
       $0 == s { inb = 1; next }
@@ -153,6 +230,7 @@ remove_legacy() {
     log "unchanged: $file"
     return 0
   fi
+  _block_check "$file"
   cnt="$(mktemp)" || die "cannot create temp file"
   tmp="$(mktemp "$(dirname "$file")/.dotfiles.XXXXXX")" || die "cannot create temp file"
   awk -v s="$BLOCK_START" -v e="$BLOCK_END" -v cnt="$cnt" '
@@ -162,9 +240,10 @@ remove_legacy() {
     {
       line = $0
       if (line == "\\n") { removed++; next }
-      if (line ~ /\\n$/) { sub(/\\n$/, "", line) }
-      if (line ~ /^[[:space:]]*ZSH_ENV_PATH=/) { removed++; next }
-      if (line ~ /^[[:space:]]*source[[:space:]]+"?\$\{?ZSH_ENV_PATH\}?\/(aliases|go)"?[[:space:]]*$/) { removed++; next }
+      cand = line
+      if (cand ~ /\\n$/) { sub(/\\n$/, "", cand) }
+      if (cand ~ /^[[:space:]]*ZSH_ENV_PATH=/) { removed++; next }
+      if (cand ~ /^[[:space:]]*source[[:space:]]+"?\$\{?ZSH_ENV_PATH\}?\/(aliases|go)"?[[:space:]]*$/) { removed++; next }
       if (line ~ /ZSH_ENV_PATH/) { look++ }
       print line
     }

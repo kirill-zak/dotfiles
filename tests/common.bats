@@ -11,7 +11,7 @@ setup() {
   SRC="$WORK/src"
   printf 'one\n' > "$SRC"
   RC="$WORK/zshrc"; printf 'autoload -U compinit; compinit\n' > "$RC"
-  mode() { stat -f '%Lp' "$1" 2>/dev/null || stat -c '%a' "$1"; }
+  mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
 }
 
 @test "log writes to stdout" {
@@ -159,4 +159,40 @@ setup() {
   run remove_legacy "$RC"
   [[ "$output" == *"unchanged"* ]]
   [ ! -d "$BACKUP_DIR" ]
+}
+
+@test "_mode_of returns only octal digits" {
+  run _mode_of "$SRC"
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ ^[0-7]+$ ]]
+}
+
+@test "install_file repairs mode drift on identical content" {
+  install_file "$SRC" "$WORK/out" 600
+  chmod 644 "$WORK/out"
+  run install_file "$SRC" "$WORK/out" 600
+  [[ "$output" == *"installed:"* ]]
+  [ "$(mode "$WORK/out")" = "600" ]
+}
+
+@test "remove_legacy keeps a user line ending in literal backslash-n" {
+  printf 'ZSH_ENV_PATH="/x"\necho done\\n\n' > "$RC"
+  remove_legacy "$RC"
+  grep -q 'echo done\\n' "$RC"
+  ! grep -q 'ZSH_ENV_PATH=' "$RC"
+}
+
+@test "ensure_block dies on an unterminated block" {
+  printf '# >>> dotfiles >>>\nkeep me\n' > "$RC"
+  run ensure_block "$RC" 'x'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"unterminated"* ]]
+  grep -q 'keep me' "$RC"
+}
+
+@test "backup keeps dot-dot paths inside BACKUP_DIR" {
+  mkdir -p "$WORK/a/b"
+  printf 'v\n' > "$WORK/a/b/file"
+  backup "$WORK/a/b/../b/file"
+  [ -f "$BACKUP_DIR${WORK}/a/b/file" ]
 }

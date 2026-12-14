@@ -12,6 +12,7 @@ source "${SCRIPT_DIR}/../lib/common.sh"
 BACKUP_DIR="${BACKUP_DIR:-$HOME/.local/state/dotfiles/backups/$(date -u +%Y%m%dT%H%M%SZ)}"
 
 changed=false
+planned=false
 
 # Install one file and remember whether it actually changed.
 install_config() {
@@ -20,6 +21,7 @@ install_config() {
   printf '%s\n' "$out"
   case "$out" in
     *"installed:"*) changed=true ;;
+    *"[dry-run]"*) planned=true ;;
   esac
 }
 
@@ -29,6 +31,8 @@ install_config "${DOTFILES_ROOT}/config/zsh_env/go" "${HOME}/.config/zsh_env/go"
 
 if [ "$changed" = true ]; then
   log "config: changed"
+elif [ "$planned" = true ]; then
+  log "config: planned"
 else
   log "config: unchanged"
 fi

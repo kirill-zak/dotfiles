@@ -13,15 +13,22 @@ BACKUP_DIR="${BACKUP_DIR:-$HOME/.local/state/dotfiles/backups/$(date -u +%Y%m%dT
 
 BREWFILE="${DOTFILES_ROOT}/Brewfile"
 
-need_cmd brew || die "brew not installed: see AGENTS.md for the manual install"
+if ! command -v brew >/dev/null 2>&1; then
+  die "brew not installed: see AGENTS.md for the manual install"
+fi
 
 changed=false
+planned=false
 
 if brew bundle check --file "$BREWFILE" >/dev/null 2>&1; then
   log "brew bundle: all packages present"
 else
   run_cmd brew bundle install --file "$BREWFILE"
-  changed=true
+  if [ "$DRY_RUN" = true ]; then
+    planned=true
+  else
+    changed=true
+  fi
 fi
 
 # Make brew available to login shells through a managed block, never a raw
@@ -32,10 +39,13 @@ out="$(ensure_block "${HOME}/.zprofile" "$shellenv_block")"
 printf '%s\n' "$out"
 case "$out" in
   *"updated block"*) changed=true ;;
+  *"[dry-run]"*) planned=true ;;
 esac
 
 if [ "$changed" = true ]; then
   log "brew: changed"
+elif [ "$planned" = true ]; then
+  log "brew: planned"
 else
   log "brew: unchanged"
 fi

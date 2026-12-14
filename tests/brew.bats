@@ -42,7 +42,8 @@ teardown() { rm -rf "$WORK"; }
 }
 
 @test "brew dies with instructions when missing" {
-  PATH="/usr/bin:/bin" run bash "$DOTFILES_ROOT/scripts/brew.sh"
+  BASH_BIN="$(command -v bash)"
+  PATH="/usr/bin:/bin" run "$BASH_BIN" "$DOTFILES_ROOT/scripts/brew.sh"
   [ "$status" -eq 1 ]
   [[ "$output" == *"brew"* ]]
 }
