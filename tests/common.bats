@@ -3,6 +3,7 @@
 teardown() { rm -rf "$WORK"; }
 
 setup() {
+  set -e
   source "$BATS_TEST_DIRNAME/../lib/common.sh"
   DRY_RUN=false; BACKED_UP=""
   WORK="$(mktemp -d "$BATS_TMPDIR/work.XXXXXX")"

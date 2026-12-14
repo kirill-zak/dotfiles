@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 
 setup() {
+  set -e
   WORK="$(mktemp -d "$BATS_TMPDIR/work.XXXXXX")"
   export HOME="$WORK/home"; mkdir -p "$HOME"
   export DOTFILES_ROOT="$BATS_TEST_DIRNAME/.."

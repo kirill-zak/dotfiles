@@ -1,97 +1,102 @@
-#!/bin/sh
+#!/usr/bin/env bash
+#
+# Manage the dotfiles block in ~/.zshrc.
 
-#########################
-##    Vars section     ##
-#########################
+set -euo pipefail
 
-## zshrc config path
-ZSHRC_PATH="${HOME}/.zshrc"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=../lib/common.sh
+source "${SCRIPT_DIR}/../lib/common.sh"
 
-## oh-my-zsh path
-OMZ_PATH="${HOME}/.oh-my-zsh"
+: "${DOTFILES_ROOT:?DOTFILES_ROOT is not set}"
+BACKUP_DIR="${BACKUP_DIR:-$HOME/.local/state/dotfiles/backups/$(date -u +%Y%m%dT%H%M%SZ)}"
+NO_CHSH="${NO_CHSH:-false}"
+ASSUME_YES="${ASSUME_YES:-false}"
 
-#########################
-##  Insall oh-my-zsh   ##
-#########################
+BLOCK_CONTENT='export ZSH_ENV_PATH="$HOME/.config/zsh_env"
+source "$ZSH_ENV_PATH/aliases"
+source "$ZSH_ENV_PATH/go"'
 
-if [ ! -d "${OMZ_PATH}" ]; then
-    echo "install oh-my-zsh"
+changed=false
+ZSHRC="${HOME}/.zshrc"
 
-    exit 0
-    sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)"
+# Follow a symlinked profile so the link survives; refuse anything unsafe.
+if [ -L "$ZSHRC" ]; then
+  target="$(readlink "$ZSHRC")"
+  case "$target" in
+    /*) ;;
+    *) target="$(cd "$(dirname "$ZSHRC")" && pwd)/${target}" ;;
+  esac
+  if [ ! -e "$target" ]; then
+    die "dangling symlink: $ZSHRC -> $target"
+  fi
+  case "$target" in
+    "$HOME"/*) ;;
+    *) die "symlink target outside HOME: $target" ;;
+  esac
+  ZSHRC="$target"
 fi
 
-######################################
-##  Make zsh env config dotfiles    ##
-######################################
+if [ ! -e "$ZSHRC" ]; then
+  out="$(install_file "${DOTFILES_ROOT}/config/zshrc.template" "$ZSHRC" 644)"
+  printf '%s\n' "$out"
+  case "$out" in
+    *"installed:"*) changed=true ;;
+  esac
+else
+  out="$(remove_legacy "$ZSHRC")"
+  printf '%s\n' "$out"
+  case "$out" in
+    *"removed "*) changed=true ;;
+  esac
+  out="$(ensure_block "$ZSHRC" "$BLOCK_CONTENT")"
+  printf '%s\n' "$out"
+  case "$out" in
+    *"updated block"*) changed=true ;;
+  esac
+fi
 
-# ZSH config dotfiles dir
-ZSH_EVN_PATH="${DOTFILES_CONFIG_PATH}/zsh_env"
-SCRIPT_ZSH_ENV_PATH="${SCRIPT_CONFIG_PATH}/zsh_env"
+# Old `.zshrc.bak` files carry the same secrets as the profile: move them into
+# the backup directory instead of leaving them behind in $HOME.
+for old in "${HOME}/.zshrc.bak" "${HOME}/.zshrc.bak."*; do
+  [ -e "$old" ] || continue
+  if [ "${DRY_RUN:-false}" = "true" ]; then
+    log "[dry-run] move $old to $BACKUP_DIR"
+  else
+    mkdir -p "$BACKUP_DIR" || die "cannot create backup directory: $BACKUP_DIR"
+    mv "$old" "$BACKUP_DIR/$(basename "$old")" || die "cannot move $old"
+    log "moved $old to $BACKUP_DIR"
+  fi
+  changed=true
+done
 
-## Check zsh env config dotfiles
-if [ ! -d "${ZSH_EVN_PATH}" ]; then
-    echo "Create zsh env directory for config dotfiles"
-
-    mkdir -p "${ZSH_EVN_PATH}"
-
-    if [ ! $? -eq 0 ]; then
-        echo "Create zsh env directory for config dotfiles failed!"
-        exit 1
+if [ "$NO_CHSH" != true ]; then
+  zsh_path="$(command -v zsh || true)"
+  if [ -z "$zsh_path" ]; then
+    warn "zsh not found; skipping chsh"
+  elif [ "$(basename "${SHELL:-}")" = "zsh" ]; then
+    log "login shell already zsh"
+  else
+    if [ "$ASSUME_YES" != true ]; then
+      printf 'Change login shell to %s? [y/N] ' "$zsh_path"
+      read -r answer || answer=""
+      case "$answer" in
+        [yY]*) ;;
+        *)
+          warn "skipped chsh"
+          zsh_path=""
+          ;;
+      esac
     fi
+    if [ -n "$zsh_path" ]; then
+      run_cmd chsh -s "$zsh_path"
+      changed=true
+    fi
+  fi
 fi
 
-## Copy zsh aliases config dotfile
-cp "${SCRIPT_ZSH_ENV_PATH}/aliases" "${ZSH_EVN_PATH}/aliases"
-
-## Copy zsh go export config dotfile
-cp "${SCRIPT_ZSH_ENV_PATH}/go" "${ZSH_EVN_PATH}/go"
-
-#####################
-##  Modify zshrc   ##
-#####################
-
-## Set zsh env path var
-if ! grep -q "ZSH_ENV_PATH" "${ZSHRC_PATH}"; then
-
-  if grep -q 'autoload -U compinit; compinit' "${ZSHRC_PATH}"; then
-      sed -i.bak '/autoload -U compinit; compinit/i\
-ZSH_ENV_PATH="${HOME}/.config/zsh_env"\
-
-
-  ' "${ZSHRC_PATH}"
-  else
-      echo 'ZSH_ENV_PATH="${ZSH_EVN_PATH}"\n' >> "${ZSHRC_PATH}"
-  fi
-
-fi
-
-## Load aliases
-if ! grep -q 'source "${ZSH_ENV_PATH}/aliases' "${ZSHRC_PATH}"; then
-
-  if grep -q 'autoload -U compinit; compinit' "${ZSHRC_PATH}"; then
-        sed -i.bak '/autoload -U compinit; compinit/i\
-source "${ZSH_ENV_PATH}/aliases"\
-
-
-  ' "${ZSHRC_PATH}"
-  else
-      echo 'source "${ZSH_ENV_PATH}/aliases"\n' >> "${ZSHRC_PATH}"
-  fi
-
-fi
-
-## Load go export
-if ! grep -q 'source "${ZSH_ENV_PATH}/go' "${ZSHRC_PATH}"; then
-
-  if grep -q 'autoload -U compinit; compinit' "${ZSHRC_PATH}"; then
-        sed -i.bak '/autoload -U compinit; compinit/i\
-source "${ZSH_ENV_PATH}/go"\
-
-
-  ' "${ZSHRC_PATH}"
-  else
-      echo 'source "${ZSH_ENV_PATH}/go"\n' >> "${ZSHRC_PATH}"
-  fi
-
+if [ "$changed" = true ]; then
+  log "zsh: changed"
+else
+  log "zsh: unchanged"
 fi

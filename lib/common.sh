@@ -85,6 +85,17 @@ install_file() {
   log "installed: $dst"
 }
 
+# Write file without its managed block, then append the block.
+_block_render() {
+  local file="$1" out="$2" content="$3"
+  awk -v s="$BLOCK_START" -v e="$BLOCK_END" '
+    $0 == s { inb = 1; next }
+    $0 == e { inb = 0; next }
+    !inb { print }
+  ' "$file" > "$out" 2>/dev/null || true
+  printf '\n%s\n%s\n%s\n' "$BLOCK_START" "$content" "$BLOCK_END" >> "$out"
+}
+
 # Replace or append the managed block in file. Idempotent: an identical block
 # is left untouched and produces no backup.
 ensure_block() {
@@ -105,6 +116,14 @@ ensure_block() {
     fi
   fi
   if [ "${DRY_RUN:-false}" = "true" ]; then
+    tmp="$(mktemp "$dir/.dotfiles.XXXXXX")" || die "cannot create temp file in $dir"
+    _block_render "$file" "$tmp" "$content"
+    if [ -f "$file" ]; then
+      diff -u "$file" "$tmp" || true
+    else
+      cat "$tmp"
+    fi
+    rm -f "$tmp"
     log "[dry-run] update block in $file"
     return 0
   fi
@@ -115,12 +134,7 @@ ensure_block() {
     : > "$file" || die "cannot create file: $file"
   fi
   tmp="$(mktemp "$dir/.dotfiles.XXXXXX")" || die "cannot create temp file in $dir"
-  awk -v s="$BLOCK_START" -v e="$BLOCK_END" '
-    $0 == s { inb = 1; next }
-    $0 == e { inb = 0; next }
-    !inb { print }
-  ' "$file" > "$tmp" || die "cannot rewrite $file"
-  printf '\n%s\n%s\n%s\n' "$BLOCK_START" "$content" "$BLOCK_END" >> "$tmp"
+  _block_render "$file" "$tmp" "$content"
   chmod "$(_mode_of "$file")" "$tmp" || die "cannot chmod $tmp"
   mv "$tmp" "$file" || die "cannot move $tmp to $file"
   log "updated block in $file"
