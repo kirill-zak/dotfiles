@@ -1,0 +1,6 @@
+# Managed by dotfiles. oh-my-zsh is installed manually; see AGENTS.md.
+# >>> dotfiles >>>
+export ZSH_ENV_PATH="$HOME/.config/zsh_env"
+source "$ZSH_ENV_PATH/aliases"
+source "$ZSH_ENV_PATH/go"
+# <<< dotfiles <<<

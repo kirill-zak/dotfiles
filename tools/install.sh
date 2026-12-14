@@ -1,85 +1,122 @@
-#!/bin/bash
-
-command_exists() {
-  command -v "$@" >/dev/null 2>&1
-}
-
-#########################
-##   Variables part    ##
-#########################
-
-# Make sure important variables exist if not already defined
+#!/usr/bin/env bash
 #
-# $USER is defined by login(1) which is not always executed (e.g. containers)
-# POSIX: https://pubs.opengroup.org/onlinepubs/009695299/utilities/id.html
-USER=${USER:-$(id -u -n)}
-# $HOME is defined at the time of login, but it could be unset. If it is unset,
-# a tilde by itself (~) will not be expanded to the current user's home directory.
-# POSIX: https://pubs.opengroup.org/onlinepubs/009696899/basedefs/xbd_chap08.html#tag_08_03
-HOME="${HOME:-$(getent passwd $USER 2>/dev/null | cut -d: -f6)}"
-# macOS does not have getent, but this works even if $HOME is unset
-HOME="${HOME:-$(eval echo ~$USER)}"
+# Bootstrap and update the dotfiles checkout.
+#
+# Trust model: DOTFILES_SIGNING_FPR below is the root of trust. An update runs
+# this script from the already-trusted clone, so a compromised repository
+# cannot swap both the tag and the fingerprint without failing the check.
 
-## Repository path for dotfiles
-DOTFILES_REPO_PATH="${HOME}/Projects/github.com/kirill-zak"
-DOTFILES_PATH="${DOTFILES_REPO_PATH}/dotfiles"
+set -euo pipefail
 
-########################
-##    Prepare part    ##
-########################
+DOTFILES_REF="v1.0.0"
+DOTFILES_SIGNING_FPR="SHA256:REPLACE_AT_RELEASE"
 
-## Check repository path 
-if [ ! -d "${DOTFILES_REPO_PATH}" ]; then
-    echo "create project repository directory"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
-    mkdir -p "${DOTFILES_REPO_PATH}"
-    if [ ! $? -eq 0 ]; then
-        echo "create directory for project repository failed!"
-        exit 1
-    fi
+if ! command -v git >/dev/null 2>&1; then
+  printf 'error: git is required\n' >&2
+  exit 1
 fi
 
-## Check on existing of git
-command_exists git || {
-    echo "git is not installed"
-    exit 1
-}
+if ! REPO_ROOT="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null)"; then
+  printf 'error: not inside a dotfiles clone. Run:\n' >&2
+  printf '  git clone --branch %s --depth 1 git@github.com:kirill-zak/dotfiles.git\n' "$DOTFILES_REF" >&2
+  printf '  bash <clone>/tools/install.sh\n' >&2
+  exit 1
+fi
 
-cd "${DOTFILES_REPO_PATH}"
+# Refuse a dirty tree before sourcing anything from it: the check must cover
+# the code that is about to run.
+if [ -n "$(git -C "$REPO_ROOT" status --porcelain)" ]; then
+  printf 'error: uncommitted changes in %s; commit or stash them before updating\n' "$REPO_ROOT" >&2
+  exit 1
+fi
 
-#########################
-##   Repository part   ##
-#########################
+# shellcheck source=../lib/common.sh
+source "${REPO_ROOT}/lib/common.sh"
+# shellcheck source=../lib/verify.sh
+source "${REPO_ROOT}/lib/verify.sh"
 
-if [ ! -d "${DOTFILES_PATH}" ]; then
-    echo "clone dotfiles repository"
+REF="$DOTFILES_REF"
+DRY_RUN=false
+ASSUME_YES=false
+ALLOW_UNVERIFIED=false
+REMOVE_LEGACY_CLONE=false
+SETUP_ARGS=()
 
-    git clone git@github.com:kirill-zak/dotfiles.git
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --ref)
+      shift
+      [ $# -gt 0 ] || die "--ref needs a value"
+      REF="$1"
+      ;;
+    --allow-unverified) ALLOW_UNVERIFIED=true ;;
+    --dry-run) DRY_RUN=true; SETUP_ARGS+=(--dry-run) ;;
+    --yes) ASSUME_YES=true; SETUP_ARGS+=(--yes) ;;
+    --skip-brew) SETUP_ARGS+=(--skip-brew) ;;
+    --no-chsh) SETUP_ARGS+=(--no-chsh) ;;
+    --remove-legacy-clone) REMOVE_LEGACY_CLONE=true ;;
+    *) die "unknown flag: $1" ;;
+  esac
+  shift
+done
 
-    if [ ! $? -eq 0 ]; then
-        echo "clone repository failed - check permissions!"
-        exit 1
-    fi
+# run_cmd reads DRY_RUN from this shell; export it so sourced helpers agree.
+export DRY_RUN
+
+# Fetching updates refs only; the working tree is untouched until checkout.
+# A local clone without a remote has nothing to fetch; skip rather than fail.
+if git -C "$REPO_ROOT" remote get-url origin >/dev/null 2>&1; then
+  git -C "$REPO_ROOT" fetch --tags --prune --quiet || die "git fetch failed"
+fi
+
+ALLOWED_SIGNERS="${REPO_ROOT}/config/ssh/allowed_signers"
+
+if [ "$ALLOW_UNVERIFIED" != true ]; then
+  verify_tag_signature "$REPO_ROOT" "$REF" "$DOTFILES_SIGNING_FPR" "$ALLOWED_SIGNERS" \
+    || die "tag signature check failed: $REF"
+  log "verified tag $REF signed by $DOTFILES_SIGNING_FPR"
 else
-    echo "pull last version"
-
-    cd "${DOTFILES_PATH}"
-
-    git checkout master
-    if [ ! $? -eq 0 ]; then
-        echo "check on master branch failed!"
-        exit 1
-    fi
-
-    git pull
-    if [ ! $? -eq 0 ]; then
-        echo "pull last version failed - check permissions!"
-        exit 1
-    fi
+  warn "signature verification disabled by --allow-unverified"
 fi
 
-##########################
-##   Run setup script   ##
-##########################
+if [ "$DRY_RUN" = true ]; then
+  log "[dry-run] would checkout $REF"
+else
+  git -C "$REPO_ROOT" checkout --detach --quiet "$REF" || die "cannot checkout $REF"
+fi
 
-sh -c "${DOTFILES_PATH}/scripts/setup.sh"
+LEGACY_CLONE="${HOME}/Projects/github.com/kirill-zak/dotfiles"
+if [ -d "$LEGACY_CLONE" ]; then
+  # -ef follows symlinks: a symlink alias of this checkout is still this
+  # checkout, and deleting it would delete the code that is running.
+  if [ "$LEGACY_CLONE" -ef "$REPO_ROOT" ]; then
+    die "legacy clone path is this checkout: $LEGACY_CLONE"
+  fi
+  case "$REPO_ROOT" in
+    "$LEGACY_CLONE"/*) die "this checkout is inside the legacy clone: $REPO_ROOT" ;;
+  esac
+  warn "legacy clone found: $LEGACY_CLONE"
+  if [ "$REMOVE_LEGACY_CLONE" = true ]; then
+    if [ "$DRY_RUN" = true ]; then
+      log "[dry-run] would remove $LEGACY_CLONE"
+    else
+      if [ "$ASSUME_YES" != true ]; then
+        printf 'Remove %s? [y/N] ' "$LEGACY_CLONE"
+        read -r answer || answer=""
+        case "$answer" in
+          [yY]*) ;;
+          *) die "aborted: legacy clone not removed" ;;
+        esac
+      fi
+      run_cmd rm -rf "$LEGACY_CLONE"
+    fi
+  fi
+fi
+
+if [ "${#SETUP_ARGS[@]}" -gt 0 ]; then
+  bash "${REPO_ROOT}/scripts/setup.sh" "${SETUP_ARGS[@]}"
+else
+  bash "${REPO_ROOT}/scripts/setup.sh"
+fi

@@ -1,0 +1,90 @@
+name: ci
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: shellcheck
+        uses: ludeeus/action-shellcheck@00cae500b08a931fb5698e11e79bfbd38e612a38 # 2.0.0
+        with:
+          severity: warning
+          scandir: "."
+      - name: bash syntax
+        run: |
+          set -euo pipefail
+          for f in lib/*.sh scripts/*.sh tools/*.sh; do bash -n "$f"; done
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: bats-core/bats-action@3566550e0f594451ac0f58fcbfdeca93aa29a45e # 4.1.0
+      - name: bats
+        run: bats tests/
+
+  bash32:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: bats for the bash 3.2 container
+        run: git clone --depth 1 --branch v1.14.0 https://github.com/bats-core/bats-core "$RUNNER_TEMP/bats-core"
+      - name: bash 3.2 compatibility
+        run: |
+          docker run --rm \
+            -v "$PWD:/w" \
+            -v "$RUNNER_TEMP/bats-core:/bats:ro" \
+            -w /w bash:3.2 \
+            sh -c 'apk add --no-cache git openssh-client >/dev/null && /bats/bin/bats tests/'
+
+  pins:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: no downloads piped into a shell
+        run: |
+          set -euo pipefail
+          if grep -REn '\$\(curl|curl[^|]*\|[[:space:]]*(ba)?sh' README.md lib scripts tools; then
+            echo "::error::piping a download into a shell is forbidden"
+            exit 1
+          fi
+      - name: signing fingerprint matches README
+        run: |
+          set -euo pipefail
+          fpr="$(sed -n 's/^DOTFILES_SIGNING_FPR="\(.*\)"$/\1/p' tools/install.sh)"
+          if [ -z "$fpr" ]; then
+            echo "::error::DOTFILES_SIGNING_FPR not found in tools/install.sh"
+            exit 1
+          fi
+          case "$fpr" in
+            *REPLACE_AT_RELEASE*)
+              if [ "${{ github.event_name }}" = "pull_request" ]; then
+                echo "::warning::DOTFILES_SIGNING_FPR is still a placeholder"
+                exit 0
+              fi
+              echo "::error::DOTFILES_SIGNING_FPR is still a placeholder on master"
+              exit 1
+              ;;
+          esac
+          grep -Fq "$fpr" README.md || {
+            echo "::error::README.md does not carry $fpr"
+            exit 1
+          }
