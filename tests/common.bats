@@ -8,7 +8,7 @@ setup() {
   DRY_RUN=false; BACKED_UP=""
   WORK="$(mktemp -d "$BATS_TMPDIR/work.XXXXXX")"
   BACKUP_DIR="$WORK/backups"
-  SRC="$BATS_TEST_DIRNAME/fixtures/src"; mkdir -p "$(dirname "$SRC")"
+  SRC="$WORK/src"
   printf 'one\n' > "$SRC"
   RC="$WORK/zshrc"; printf 'autoload -U compinit; compinit\n' > "$RC"
   mode() { stat -f '%Lp' "$1" 2>/dev/null || stat -c '%a' "$1"; }
