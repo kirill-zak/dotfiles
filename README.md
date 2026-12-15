@@ -44,7 +44,7 @@ bash dotfiles/tools/install.sh --ref v1.1.0
 `tools/install.sh` в константе `DOTFILES_SIGNING_FPR`:
 
 ```
-SHA256:REPLACE_AT_RELEASE
+SHA256:7HIK457c6WcbYG9GTOmdfUinEFDMzWPGUKmRfdjOSjo
 ```
 
 (до первого релиза здесь заглушка; при выпуске `v1.0.0` подставляется реальный
