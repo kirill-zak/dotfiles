@@ -1,77 +1,79 @@
 # dotfiles
 
-Личные dotfiles для macOS: скрипты установки и конфиги, которые они ставят.
-Установщик идемпотентен — повторный запуск ничего не меняет, если менять нечего.
+Personal dotfiles for macOS: installation scripts and the configs they install.
+The installer is idempotent — re-running it changes nothing if there is nothing
+to change.
 
-Репозиторий не содержит секретов и не скачивает ничего «одной командой в
-шелл»: сначала клон, затем проверка подписи тега, затем запуск.
+The repository contains no secrets and never downloads anything to pipe
+directly into a shell: clone first, then verify the tag signature, then run.
 
-## Установка
+## Installation
 
 ```bash
 git clone --branch v1.0.0 --depth 1 git@github.com:kirill-zak/dotfiles.git
 bash dotfiles/tools/install.sh
 ```
 
-`tools/install.sh` проверяет SSH-подпись тега `v1.0.0` по
-`config/ssh/allowed_signers` из самого клона — глобальный git config для этого
-не нужен — переключает клон на этот тег и запускает `scripts/setup.sh`.
-Обновление — та же команда `bash dotfiles/tools/install.sh` из существующего
-клона: скрипт забирает теги, проверяет подпись и ставит версию, зашитую в
-константу `DOTFILES_REF`.
+`tools/install.sh` verifies the SSH signature of tag `v1.0.0` against
+`config/ssh/allowed_signers` from the clone itself — no global git config is
+needed — switches the clone to that tag, and runs `scripts/setup.sh`.
+To update, run the same `bash dotfiles/tools/install.sh` command from an
+existing clone: the script fetches tags, verifies the signature, and installs
+the version pinned in the `DOTFILES_REF` constant.
 
-Разовая установка другой версии:
+One-off installation of another version:
 
 ```bash
 bash dotfiles/tools/install.sh --ref v1.1.0
 ```
 
-Флаги `tools/install.sh`:
+`tools/install.sh` flags:
 
-| Флаг | Что делает |
+| Flag | What it does |
 | --- | --- |
-| `--ref <tag>` | проверить и поставить указанный тег вместо `DOTFILES_REF` |
-| `--allow-unverified` | пропустить проверку подписи; только локальная отладка |
-| `--remove-legacy-clone` | удалить старый клон `~/Projects/.../dotfiles` (спросит подтверждение) |
-| `--dry-run` | проверить и показать план, не переключая клон; шаги setup тоже dry-run |
-| `--yes` | не спрашивать подтверждения при удалении легаси-клона |
-| `--skip-brew` | не трогать пакеты Homebrew |
-| `--no-chsh` | не менять логин-шелл |
+| `--ref <tag>` | verify and install the specified tag instead of `DOTFILES_REF` |
+| `--allow-unverified` | skip signature verification; local debugging only |
+| `--remove-legacy-clone` | remove the old `~/Projects/.../dotfiles` clone (asks for confirmation) |
+| `--dry-run` | check and show the plan without switching the clone; setup steps are dry-run too |
+| `--yes` | do not ask for confirmation when removing the legacy clone |
+| `--skip-brew` | do not touch Homebrew packages |
+| `--no-chsh` | do not change the login shell |
 
-## Проверка отпечатка ключа
+## Verifying the key fingerprint
 
-Корень доверия — отпечаток ключа, которым подписан тег. Он зашит в
-`tools/install.sh` в константе `DOTFILES_SIGNING_FPR`:
+The root of trust is the fingerprint of the key that signs the tag. It is
+hardcoded in `tools/install.sh` in the `DOTFILES_SIGNING_FPR` constant:
 
 ```
 SHA256:7HIK457c6WcbYG9GTOmdfUinEFDMzWPGUKmRfdjOSjo
 ```
 
-(до первого релиза здесь заглушка; при выпуске `v1.0.0` подставляется реальный
-отпечаток). Значение продублировано в этом файле дословно — CI сверяет оба
-места. Сверить самостоятельно:
+(before the first release this was a placeholder; when `v1.0.0` was released,
+the real fingerprint was substituted). The value is duplicated verbatim in this
+file — CI compares both places. Verify it yourself:
 
 ```bash
 grep DOTFILES_SIGNING_FPR dotfiles/tools/install.sh
 ssh-keygen -lf ~/.ssh/id_ed25519_dotfiles_signing.pub
 ```
 
-Если отпечатки не совпадают — не запускайте установщик.
+If the fingerprints do not match, do not run the installer.
 
-## Ключ подписи
+## Signing key
 
-Ключ отдельный от GitHub-ключа и в GitHub не заливается. Создаётся один раз:
+The key is separate from the GitHub key and is not uploaded to GitHub. It is
+created once:
 
 ```bash
 ssh-keygen -t ed25519 -C "dotfiles signing" -f ~/.ssh/id_ed25519_dotfiles_signing -N ''
 ```
 
-Публичная часть идёт в `config/ssh/allowed_signers` (email + содержимое
-`.pub`), приватная остаётся только на машине.
+The public part goes into `config/ssh/allowed_signers` (email + contents of
+`.pub`), while the private key stays on the machine only.
 
-## Подпись коммитов и тегов
+## Signing commits and tags
 
-Нужна владельцу репозитория для выпуска подписанных тегов и проверки истории:
+Required by the repository owner to publish signed tags and verify history:
 
 ```bash
 git config --global gpg.format ssh
@@ -81,20 +83,23 @@ git config --global tag.gpgsign true
 git config --global gpg.ssh.allowedSignersFile ~/dotfiles/config/ssh/allowed_signers
 ```
 
-Проверка: `git config --global --get gpg.format` печатает `ssh`.
+Check: `git config --global --get gpg.format` prints `ssh`.
 
-## Что ставится вручную
+## What is installed manually
 
-Установщик намеренно не трогает эти вещи:
+The installer intentionally leaves these things alone:
 
-- **Homebrew** — ставится по инструкции с [brew.sh](https://brew.sh). Пакеты
-  после этого ставит `brew bundle install --file Brewfile`.
-- **oh-my-zsh** — ставится вручную; `scripts/zsh.sh` управляет только блоком
-  `# >>> dotfiles >>>` в `~/.zshrc` и не перезаписывает чужой профиль.
+- **Homebrew** — installed according to the instructions at
+  [brew.sh](https://brew.sh). Packages are then installed by
+  `brew bundle install --file Brewfile`.
+- **oh-my-zsh** — installed manually; `scripts/zsh.sh` manages only the
+  `# >>> dotfiles >>>` block in `~/.zshrc` and does not overwrite the rest of
+  the user's profile.
 
-## Защита ветки `master`
+## Protecting the `master` branch
 
-Прямой push в `master` запрещён. Включить (один раз, владелец репозитория):
+Direct pushes to `master` are prohibited. Enable protection (once, repository
+owner):
 
 ```bash
 gh api -X PUT repos/kirill-zak/dotfiles/branches/master/protection --input - <<'JSON'
@@ -107,9 +112,9 @@ gh api -X PUT repos/kirill-zak/dotfiles/branches/master/protection --input - <<'
 JSON
 ```
 
-## Разработка
+## Development
 
-Ветка → PR → мерж с удалением ветки. Локально перед PR:
+Branch → PR → merge with branch deletion. Locally before opening a PR:
 
 ```bash
 shellcheck -S warning lib/*.sh scripts/*.sh tools/*.sh
@@ -117,4 +122,4 @@ bash -n lib/*.sh scripts/*.sh tools/*.sh
 bats tests/
 ```
 
-Подробности, правила и откат — в [AGENTS.md](AGENTS.md).
+Details, rules, and rollback are in [AGENTS.md](AGENTS.md).
